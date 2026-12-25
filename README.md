@@ -3,7 +3,7 @@
 
 A smart ceremonial lamp control system built around an ESP32 web interface and an Arduino Mega controller. This project is designed to control 20 lamps using a web page, OLED status display, and serial communication between the ESP32 and Mega.
 
-The repository contains the project documentation and control code for the Yathra 2026 installation, including wiring guidance, pin mapping, and troubleshooting notes.
+The repository contains separate source snapshots for two installations. The original Yathra 2026 version controls 20 lamps; the AMT AGM 2026 version has a separate 31-channel mapping and dashboard. Do not mix the firmware or pin mappings between versions.
 
 ## Project Overview
 
@@ -28,24 +28,25 @@ This system is intended for a festival or ceremonial lighting setup where each l
 
 ## Repository Contents
 
-The project files are stored in the `yathra_2026/` directory:
+The original project files are stored in the `yathra_2026/` directory:
 
 - `yathra_2026/esp32 code .txt` — ESP32 firmware for Wi-Fi, web control, and serial output
 - `yathra_2026/ardino mega.txt` — Arduino Mega logic for lamp behavior and controller logic
 - `yathra_2026/DEEP_VERIFIED_ESP32_MEGA_PIN_CONNECTIVITY.txt` — detailed connection map and hardware troubleshooting guide
 
-## Hardware Layout
+The [AMT AGM 2026 source snapshot](amt_agm_2026/README.md) contains the supplied Mega and ESP32 firmware and the standalone dashboard preview. Read its limitations before using it with hardware.
+
+## Hardware Layout (Yathra 2026 only)
 
 The project uses an ESP32 and Arduino Mega together:
 
-- ESP32 Wi-Fi access point: `TECH_B`
-- ESP32 password: `#######`
+- ESP32 Wi-Fi credentials: configure locally using `wifi_config.example.h`; do not commit the filled-in file.
 - ESP32 GPIO 21 → OLED SDA
 - ESP32 GPIO 22 → OLED SCL
 - ESP32 GPIO 19 / GPIO 18 used for serial communication to Mega
 - Arduino Mega pin 4 → relay input
 
-## Lamp Mapping
+## Lamp Mapping (Yathra 2026 only)
 
 The Mega pins are mapped as follows:
 
@@ -94,7 +95,8 @@ The project also includes a ceremony finale flow where all lamps are turned on, 
 - Required libraries for OLED and display support
 - USB drivers for the ESP32 and Mega
 
-### 2. Upload the firmware
+### 2. Configure and upload the firmware
+- Copy `wifi_config.example.h` as `wifi_config.h` into the local ESP32 sketch directory; enter the network details locally. Keep the populated header out of Git.
 - Upload the ESP32 code to the ESP32 board
 - Upload the Mega code to the Arduino Mega board
 
@@ -105,7 +107,7 @@ Follow the wiring details in `yathra_2026/DEEP_VERIFIED_ESP32_MEGA_PIN_CONNECTIV
 - Ensure common ground between ESP32 and Mega
 - Confirm serial communication is wired correctly
 - Open the serial monitor for hardware checks
-- Connect to the ESP32 Wi-Fi network and open the web interface
+- Connect to the same trusted local Wi-Fi network and open the web interface
 
 ## Web Interface
 

@@ -8,8 +8,10 @@
 // WIFI SETTINGS
 // ============================================================
 
-const char* ssid = "TECH_B";
-const char* password = "12345678";
+// Local credentials (copy wifi_config.example.h to wifi_config.h).
+#include "wifi_config.h"
+const char* ssid = WIFI_SSID;
+const char* password = WIFI_PASSWORD;
 
 // ============================================================
 // WEB SERVER

@@ -1,0 +1,109 @@
+#include <SoftwareSerial.h>
+SoftwareSerial mySerial(10, 11);  // RX=10, TX=11
+
+const int ledPins[] = {22,24,26,28,30,32,34,36,38,40,42,44,46,47,50,52,23,25,27,29,31,33,35,37,39,41,43,45,49,51,53};
+const int numToggles = 31;  // Matches the 31 pins defined above
+bool ledStates[numToggles] = {false};
+String inputString = "";       // A string to hold the incoming message
+bool stringComplete = false;   // A flag to indicate when a complete message is received
+
+// --- Relay for 230V LED strip ---
+const int RELAY_PIN = 12;  // Mega digital pin 12, connects to relay module's IN
+
+// Function to blink the LED with a pattern
+void blinkPattern(int pin, int times, int delayMs) {
+  for (int i = 0; i < times; i++) {
+    digitalWrite(pin, HIGH);  // Turn ON the LED
+    delay(delayMs);           // Wait
+    digitalWrite(pin, LOW);   // Turn OFF the LED
+    delay(delayMs);           // Wait
+  }
+}
+
+// Turns the relay ON if any lamp is ON, OFF if all lamps are OFF
+// (Inverted for Active-LOW Relay: LOW = ON, HIGH = OFF)
+void updateRelay() {
+  bool anyOn = false;
+  for (int i = 0; i < numToggles; i++) {
+    if (ledStates[i]) {
+      anyOn = true;
+      break;
+    }
+  }
+  digitalWrite(RELAY_PIN, anyOn ? LOW : HIGH);
+}
+
+void setup() {
+  // Start Serial communication with the PC
+  Serial.begin(9600);
+  // Start SoftwareSerial communication
+  mySerial.begin(9600);
+
+  // Set all LED pins as output
+  for (int i = 0; i < numToggles; i++) {
+    pinMode(ledPins[i], OUTPUT);
+    digitalWrite(ledPins[i], LOW);  // Initialize LEDs to OFF
+  }
+
+  // Set up relay pin: start with HIGH (OFF for Active-LOW relay)
+  pinMode(RELAY_PIN, OUTPUT);
+  digitalWrite(RELAY_PIN, HIGH);
+
+  // Initialize the inputString
+  inputString.reserve(100);  // Reserve memory to prevent fragmentation
+}
+
+void loop() {
+  // Handle incoming serial data
+  readIncomingSerial();
+
+  // Check if a complete message has been received
+  if (stringComplete) {
+    Serial.print("Received from ESP32: ");
+    Serial.println(inputString);
+
+    // Exact parsing of "NUMBER:STATE" to avoid substring collisions
+    int colonIndex = inputString.indexOf(':');
+    if (colonIndex != -1) {
+      int toggleNumber = inputString.substring(0, colonIndex).toInt();
+      String stateStr = inputString.substring(colonIndex + 1);
+      stateStr.trim();  // Remove \r, \n or trailing spaces
+
+      if (toggleNumber >= 1 && toggleNumber <= numToggles) {
+        int idx = toggleNumber - 1;
+
+        if (stateStr == "ON") {
+          if (!ledStates[idx]) {  // Only blink if the LED was previously OFF
+            blinkPattern(ledPins[idx], 3, 150);  // Blink 3 times with 150ms delay
+          }
+          digitalWrite(ledPins[idx], HIGH);  // Turn on the LED
+          ledStates[idx] = true;             // Update state
+        } else if (stateStr == "OFF") {
+          if (ledStates[idx]) {  // Only blink if the LED was previously ON
+            blinkPattern(ledPins[idx], 3, 150);  // Blink 3 times with 150ms delay
+          }
+          digitalWrite(ledPins[idx], LOW);   // Turn off the LED
+          ledStates[idx] = false;            // Update state
+        }
+      }
+    }
+
+    // Update relay based on current lamp states
+    updateRelay();
+
+    // Clear the string and reset the flag for the next message
+    inputString = "";
+    stringComplete = false;
+  }
+}
+
+void readIncomingSerial() {
+  while (mySerial.available()) {
+    char inChar = (char)mySerial.read();
+    inputString += inChar;  // Append the new character to the input string
+    // If a newline character is received, the message is complete
+    if (inChar == '\n') {
+      stringComplete = true;
+    }
+  }
+}

@@ -1,0 +1,2 @@
+# Local Wi-Fi credentials; never commit the populated header.
+wifi_config.h

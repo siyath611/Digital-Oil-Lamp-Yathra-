@@ -1,0 +1,397 @@
+#include <WiFi.h>
+#include <WebServer.h>
+#include <FS.h>
+#include <SPIFFS.h>
+#include <Wire.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
+
+// Local credentials (copy wifi_config.example.h to wifi_config.h).
+#include "wifi_config.h"
+const char* ssid = WIFI_SSID;
+const char* password = WIFI_PASSWORD;
+
+// Number of lamps (must match Mega's numToggles)
+const int numToggles = 31;   // <-- matches the 31 real pins defined in ledPins[] below
+
+// Pin numbers mirrored from the Mega's ledPins[] array, purely for display on the web page.
+const int ledPins[] = {22,24,26,28,30,32,34,36,38,40,42,44,46,47,50,52,23,25,27,29,31,33,35,37,39,41,43,45,49,51,53};
+const int numLedPins = sizeof(ledPins) / sizeof(ledPins[0]);
+
+// Returns the physical pin for a given toggle number (1-based), or -1 if not yet defined
+int pinForToggle(int toggleNumber) {
+  int idx = toggleNumber - 1;
+  if (idx >= 0 && idx < numLedPins) {
+    return ledPins[idx];
+  }
+  return -1;
+}
+
+// Lamp numbers to hide from the web interface (they still exist/work, just no button shown)
+const int hiddenToggles[] = {13, 15, 16, 26, 29, 30, 31};
+const int numHiddenToggles = sizeof(hiddenToggles) / sizeof(hiddenToggles[0]);
+
+bool isHidden(int toggleNumber) {
+  for (int i = 0; i < numHiddenToggles; i++) {
+    if (hiddenToggles[i] == toggleNumber) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Create an instance of the web server running on port 80
+WebServer server(80);
+
+// OLED display setup (SSD1306, 128x64, I2C)
+#define SCREEN_WIDTH 128
+#define SCREEN_HEIGHT 64
+#define OLED_RESET    -1   // no reset pin used
+Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
+
+// Forward declarations
+String generateHTML();
+void handleToggle();
+
+void setup() {
+  // Start Serial Monitor
+  Serial.begin(115200);
+  Serial1.begin(9600, SERIAL_8N1, 18, 19);  // SERIAL_8N1, RX pin=18, TX pin=19
+
+  // Initialize OLED display
+  Wire.begin(21, 22);  // SDA=21, SCL=22 (ESP32 default I2C pins)
+  if (!display.begin(SSD1306_SWITCHCAPVCC, 0x3C)) {
+    Serial.println("OLED not found");
+  } else {
+    display.clearDisplay();
+    display.setTextSize(1);
+    display.setTextColor(SSD1306_WHITE);
+    display.setCursor(0, 0);
+    display.println("Connecting to WiFi...");
+    display.display();
+  }
+
+  // Connect to Wi-Fi
+  WiFi.begin(ssid, password);
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(1000);
+    Serial.println("Connecting to WiFi...");
+  }
+  Serial.println("Connected to WiFi");
+  Serial.print("IP Address: ");
+  Serial.println(WiFi.localIP());
+
+  // Show IP address on OLED
+  display.clearDisplay();
+  display.setTextSize(1);
+  display.setCursor(0, 0);
+  display.println("WiFi Connected!");
+  display.println("");
+  display.setTextSize(2);
+  display.println(WiFi.localIP());
+  display.display();
+
+  if (!SPIFFS.begin(true)) {
+    Serial.println("Failed to mount filesystem");
+    return;
+  }
+
+  if (!SPIFFS.exists("/background.jpg")) {
+    Serial.println("Warning: /background.jpg not found in SPIFFS - upload it or the page background will be blank.");
+  }
+
+  // Define the routes for the web server
+  server.on("/", []() {
+    server.send(200, "text/html", generateHTML());
+  });
+  server.on("/toggle", []() {
+    handleToggle();
+  });
+
+  // Serves /background.jpg from SPIFFS if present
+  server.on("/background.jpg", HTTP_GET, []() {
+    File file = SPIFFS.open("/background.jpg", "r");
+    if (!file) {
+      server.send(404, "text/plain", "File not found");
+      return;
+    }
+    server.streamFile(file, "image/jpeg");
+    file.close();
+  });
+
+  // Start the server
+  server.begin();
+}
+
+void loop() {
+  // Handle incoming client requests
+  server.handleClient();
+}
+
+String generateHTML() {
+  String buttonHTML = "";
+  for (int i = 1; i <= numToggles; i++) {
+    if (isHidden(i)) continue;  // skip lamps hidden from the UI
+    int pin = pinForToggle(i);
+    String pinLabel = (pin == -1) ? "Pin ?" : ("Pin " + String(pin));
+    buttonHTML += "<button class=\"button\" id=\"button" + String(i) + "\" data-state=\"OFF\" data-label=\"Lamp " + String(i) + " (" + pinLabel + ")\" onclick=\"sendToggle(" + String(i) + ")\">Lamp " + String(i) + " (" + pinLabel + ")<br><small>OFF</small></button>\n";
+  }
+
+  String html = R"rawliteral(<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AMT AGM 2026 - Control System</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;600;700&display=swap" rel="stylesheet">
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+    body {
+      font-family: 'Space Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      min-height: 100vh;
+      background-color: #030306;
+      background-image: 
+        radial-gradient(circle at 50% 12%, rgba(28, 32, 48, 0.85) 0%, rgba(3, 3, 6, 0.98) 70%),
+        url('/background.jpg');
+      background-size: cover;
+      background-position: center;
+      background-attachment: fixed;
+      color: #ffffff;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 24px 16px 40px 16px;
+      overflow-x: hidden;
+    }
+    .header-container {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      margin-bottom: 25px;
+      position: relative;
+    }
+    .orbit-stage {
+      position: relative;
+      width: 220px;
+      height: 90px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 6px;
+    }
+    .orbit-ellipse {
+      position: absolute;
+      width: 200px;
+      height: 70px;
+      border: 2px solid rgba(255, 255, 255, 0.85);
+      border-radius: 50%;
+      transform: rotate(-18deg);
+      box-shadow: 0 0 15px rgba(255, 255, 255, 0.25);
+    }
+    .orbit-electron {
+      position: absolute;
+      width: 14px;
+      height: 14px;
+      background: #ffffff;
+      border-radius: 50%;
+      box-shadow: 0 0 16px #ffffff, 0 0 30px rgba(255, 255, 255, 0.9);
+      top: -7px;
+      left: calc(50% - 7px);
+      animation: orbitRotate 7s linear infinite;
+    }
+    @keyframes orbitRotate {
+      0% {
+        transform: rotate(-18deg) rotate(0deg) translate(100px) rotate(0deg);
+      }
+      100% {
+        transform: rotate(-18deg) rotate(360deg) translate(100px) rotate(-360deg);
+      }
+    }
+    .amt-logo-text {
+      font-size: 52px;
+      font-weight: 800;
+      letter-spacing: 4px;
+      color: #ffffff;
+      text-shadow: 0 0 20px rgba(255, 255, 255, 0.4);
+      z-index: 2;
+    }
+    .amt-tagline {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 4.5px;
+      color: rgba(255, 255, 255, 0.9);
+      text-transform: uppercase;
+      margin-top: 4px;
+      text-shadow: 0 0 10px rgba(255, 255, 255, 0.3);
+    }
+    .event-title {
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: 3px;
+      color: #cbd5e1;
+      text-transform: uppercase;
+      margin-top: 14px;
+    }
+    #buttons {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+      gap: 15px;
+      width: 100%;
+      max-width: 980px;
+      justify-items: center;
+      margin-top: 15px;
+    }
+    .button {
+      width: 100%;
+      min-height: 72px;
+      padding: 14px 12px;
+      font-size: 14px;
+      font-weight: 600;
+      font-family: inherit;
+      color: #ffffff;
+      text-align: center;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      border-radius: 12px;
+      cursor: pointer;
+      background: rgba(18, 20, 28, 0.85);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+      transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      user-select: none;
+    }
+    .button:hover {
+      border-color: rgba(255, 255, 255, 0.5);
+      transform: translateY(-2px);
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.7);
+    }
+    .button:active {
+      transform: scale(0.97);
+    }
+    .button small {
+      display: inline-block;
+      font-size: 11px;
+      letter-spacing: 1.5px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 4px;
+      transition: all 0.2s ease;
+    }
+    .button[data-state="OFF"] {
+      background: rgba(18, 20, 28, 0.85);
+      border-color: rgba(255, 255, 255, 0.2);
+      color: #e2e8f0;
+    }
+    .button[data-state="OFF"] small {
+      color: #94a3b8;
+      background: rgba(255, 255, 255, 0.06);
+    }
+    .button[data-state="ON"] {
+      background: linear-gradient(135deg, #ffffff 0%, #e2e8f0 100%);
+      border-color: #ffffff;
+      color: #030306;
+      font-weight: 700;
+      box-shadow: 0 0 25px rgba(255, 255, 255, 0.85), 0 0 50px rgba(255, 255, 255, 0.45);
+      transform: translateY(-2px);
+    }
+    .button[data-state="ON"] small {
+      color: #000000;
+      background: rgba(0, 0, 0, 0.12);
+      font-weight: 800;
+    }
+    @media (max-width: 600px) {
+      #buttons {
+        grid-template-columns: repeat(auto-fill, minmax(105px, 1fr));
+        gap: 10px;
+      }
+      .button {
+        min-height: 64px;
+        padding: 10px 8px;
+        font-size: 12px;
+      }
+      .amt-logo-text {
+        font-size: 42px;
+      }
+      .amt-tagline {
+        font-size: 9.5px;
+        letter-spacing: 3px;
+      }
+      .event-title {
+        font-size: 17px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="header-container">
+    <div class="orbit-stage">
+      <div class="orbit-ellipse"></div>
+      <div class="orbit-electron"></div>
+      <div class="amt-logo-text">AMT</div>
+    </div>
+    <div class="amt-tagline">FROM ATOM TO THE UNIVERS</div>
+    <div class="event-title">AMT AGM 2026</div>
+  </div>
+
+  <div id="buttons">
+    %BUTTONS%
+  </div>
+
+  <script>
+    function sendToggle(toggleNumber) {
+      var button = document.getElementById("button" + toggleNumber);
+      if (!button) return;
+      var currentState = button.getAttribute("data-state");
+      var nextState = (currentState === "ON") ? 0 : 1;
+      var nextStateStr = (nextState === 1) ? "ON" : "OFF";
+
+      // Instant optimistic UI update (0ms lag)
+      button.setAttribute("data-state", nextStateStr);
+      var label = button.getAttribute("data-label");
+      button.innerHTML = label + "<br><small>" + nextStateStr + "</small>";
+
+      var xhr = new XMLHttpRequest();
+      xhr.open("GET", "/toggle?state=" + nextState + "&toggle=" + toggleNumber, true);
+      xhr.onerror = function() {
+        // Revert on network failure
+        button.setAttribute("data-state", currentState);
+        button.innerHTML = label + "<br><small>" + currentState + "</small>";
+      };
+      xhr.send();
+    }
+  </script>
+</body>
+</html>)rawliteral";
+
+  html.replace("%BUTTONS%", buttonHTML);
+  return html;
+}
+
+void handleToggle() {
+  if (server.hasArg("state") && server.hasArg("toggle")) {
+    int toggleNumber = server.arg("toggle").toInt();  // Get the toggle number
+    int state = server.arg("state").toInt();
+    if (toggleNumber >= 1 && toggleNumber <= numToggles) {
+      String toggleStateStr = state == 1 ? "ON" : "OFF";
+      Serial1.println(String(toggleNumber) + ":" + toggleStateStr);
+      server.send(200, "text/plain", "OK");
+    } else {
+      server.send(400, "text/plain", "Invalid Toggle Number");
+    }
+  } else {
+    server.send(400, "text/plain", "Bad Request");
+  }
+}
