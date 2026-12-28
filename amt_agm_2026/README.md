@@ -30,9 +30,14 @@ Yathra 2026 pin mapping.
 
 - Run `python3 amt_agm_2026/validate_source.py` from the repository root
   to check firmware and preview channel counts, pin labels and hidden IDs.
-  The initial review passed this check, mocked JavaScript interaction tests and
-  host C++ tests with simulated GPIO, serial and HTTP APIs. These do not replace
-  actual Arduino board compilation or physical integration tests.
+- Run `node --test amt_agm_2026/validate_dashboard.cjs` from the repository
+  root (Node.js 18+ required; no packages needed). This checks the preview
+  toggles without network access and the ESP32 page's URL construction and
+  network-error rollback using simulated browser objects. It sends no real
+  requests and does not confirm physical lamp state.
+- The initial review also passed host C++ tests with simulated GPIO, serial and
+  HTTP APIs. These checks do not replace actual Arduino board compilation or
+  physical integration tests.
 - The HTTP toggle route has no authentication; keep it on an isolated, trusted
   local network. Do not expose it publicly or forward its port.
 - The web UI's optimistic state is not a confirmation of physical lamp state.
