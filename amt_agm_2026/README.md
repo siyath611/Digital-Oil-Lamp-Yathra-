@@ -30,6 +30,9 @@ Yathra 2026 pin mapping.
 
 - Run `python3 amt_agm_2026/validate_source.py` from the repository root
   to check firmware and preview channel counts, pin labels and hidden IDs.
+  The checker also rejects overlapping literal Mega lamp, relay and serial pin
+  assignments, and overlapping ESP32 serial and I2C pins. This checks only the
+  explicit source declarations, not actual wiring or board electrical suitability.
 - Run `node --test amt_agm_2026/validate_dashboard.cjs` from the repository
   root (Node.js 18+ required; no packages needed). This checks the preview
   toggles without network access and the ESP32 page's URL construction and

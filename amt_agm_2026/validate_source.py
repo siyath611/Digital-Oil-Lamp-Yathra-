@@ -35,6 +35,40 @@ def require(condition, message):
     if not condition:
         raise ValueError(message)
 
+def literal_roles(source, pattern, description):
+    """Read the current sketches' explicit numeric pin declarations."""
+    matches = re.findall(pattern, source, re.MULTILINE)
+    require(len(matches) == 1, f"Expected one literal {description} declaration")
+    match = matches[0]
+    return tuple(int(pin) for pin in (match if isinstance(match, tuple) else (match,)))
+
+def distinct_roles(board, roles):
+    assigned = {}
+    for role, pin in roles:
+        require(pin not in assigned,
+                f"{board} pin {pin} used by both {assigned.get(pin)} and {role}")
+        assigned[pin] = role
+
+def validate_pin_roles(mega, esp, mega_pins):
+    # The ESP32 ledPins array is display metadata for Mega pins, not ESP32 GPIOs.
+    relay, = literal_roles(mega, r"^\s*const\s+int\s+RELAY_PIN\s*=\s*(\d+)\s*;",
+                            "Mega relay pin")
+    mega_rx, mega_tx = literal_roles(
+        mega, r"^\s*SoftwareSerial\s+mySerial\s*\(\s*(\d+)\s*,\s*(\d+)\s*\)\s*;",
+        "Mega SoftwareSerial RX/TX")
+    require(all(0 <= pin <= 53 for pin in (relay, mega_rx, mega_tx)),
+            "Invalid Mega relay or SoftwareSerial pin")
+    distinct_roles("Mega", [(f"lamp {i}", pin) for i, pin in enumerate(mega_pins, 1)] +
+                   [("relay", relay), ("SoftwareSerial RX", mega_rx), ("SoftwareSerial TX", mega_tx)])
+
+    esp_rx, esp_tx = literal_roles(
+        esp, r"^\s*Serial1\.begin\(\s*\d+\s*,\s*SERIAL_8N1\s*,\s*(\d+)\s*,\s*(\d+)\s*\)\s*;",
+        "ESP32 Serial1 RX/TX")
+    sda, scl = literal_roles(esp, r"^\s*Wire\.begin\(\s*(\d+)\s*,\s*(\d+)\s*\)\s*;",
+                             "ESP32 Wire SDA/SCL")
+    distinct_roles("ESP32", [("Serial1 RX", esp_rx), ("Serial1 TX", esp_tx),
+                            ("Wire SDA", sda), ("Wire SCL", scl)])
+
 def main():
     mega = (ROOT / "mega.txt").read_text(encoding="utf-8")
     esp = (ROOT / "esp.txt").read_text(encoding="utf-8")
@@ -46,6 +80,7 @@ def main():
     require(mega_pins == esp_pins, "Mega and ESP32 pin order differ")
     require(len(set(mega_pins)) == n, "Duplicate Mega pins")
     require(all(0 <= pin <= 53 for pin in mega_pins), "Invalid Mega pin")
+    validate_pin_roles(mega, esp, mega_pins)
     hidden = pins(esp, "hiddenToggles")
     require(len(set(hidden)) == len(hidden) and all(1 <= i <= n for i in hidden),
             "Invalid or duplicate hidden channel IDs")
@@ -62,6 +97,7 @@ def main():
     require(re.search(r"\bssid\s*=\s*WIFI_SSID\s*;", esp), "SSID not externalized")
     require(re.search(r"\bpassword\s*=\s*WIFI_PASSWORD\s*;", esp), "Password not externalized")
     print(f"PASS: {n} unique matching channels, {len(hidden)} hidden, {len(visible)} preview controls.")
+    print("PASS: No overlapping explicit lamp, relay, serial or I2C pin roles on either board.")
 
 if __name__ == "__main__":
     main()
